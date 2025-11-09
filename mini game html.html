@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Alwaan — Mini Game</title>
+<style>
+  :root{--bg:#0b1020;--panel:#0f1724;--accent:#38bdf8;--muted:#9aa8c3}
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;color:#e6eef8}
+  body{display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 10% 10%, #071028 0%, var(--bg) 40%)}
+  .wrap{width:980px;max-width:98vw;background:linear-gradient(180deg, rgba(255,255,255,0.02), transparent);border-radius:16px;padding:18px;box-shadow:0 12px 40px rgba(2,6,23,0.6);display:grid;grid-template-columns:640px 1fr;gap:16px}
+  header{display:flex;align-items:center;gap:12px}
+  .logo{width:52px;height:52px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#7c3aed);display:grid;place-items:center;font-weight:800;font-size:20px}
+  h1{font-size:18px;margin:0}
+  p.lead{margin:0;font-size:13px;color:var(--muted)}
+
+  .panel{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:12px;padding:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.02)}
+  #gameArea{background:linear-gradient(180deg, rgba(255,255,255,0.02), transparent);border-radius:10px;display:block;width:100%;height:520px}
+
+  .sidebar{display:flex;flex-direction:column;gap:12px}
+  .stats{display:flex;flex-direction:column;gap:8px}
+  .row{display:flex;justify-content:space-between;align-items:center;padding:8px;border-radius:8px;background:linear-gradient(180deg, rgba(255,255,255,0.01), transparent)}
+  .big{font-size:18px;font-weight:800}
+  .small{font-size:12px;color:var(--muted)}
+  .controls{display:flex;gap:8px;flex-wrap:wrap}
+  button{background:linear-gradient(180deg,#1f2937,#0f1724);border:1px solid rgba(255,255,255,0.03);padding:10px 12px;border-radius:10px;color:#dff6ff;cursor:pointer}
+  button.primary{background:linear-gradient(180deg,var(--accent),#7c3aed);color:#061223;font-weight:800}
+  footer{font-size:12px;color:var(--muted);text-align:center;margin-top:10px}
+
+  .note{font-size:12px;color:var(--muted);line-height:1.3}
+  @media(max-width:900px){.wrap{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div>
+      <header style="margin-bottom:8px">
+        <div class="logo">AD</div>
+        <div>
+          <h1>Astro Dash — Mini Game</h1>
+          <p class="lead">Hindari asteroid, kumpulkan kristal, dan raih skor tertinggi!</p>
+        </div>
+      </header>
+
+      <div class="panel">
+        <canvas id="gameArea"></canvas>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center;justify-content:space-between">
+        <div class="note">Kontrol: ← / → atau sentuh kiri/kanan untuk bergerak. Tekan P untuk pause.</div>
+        <div style="display:flex;gap:8px">
+          <button id="btnRestart" class="primary">Mulai Ulang</button>
+          <button id="btnMute">Mute</button>
+        </div>
+      </div>
+
+      <footer>Made with ❤️ — Alwaan ganteng banget</footer>
+    </div>
+
+    <aside class="sidebar">
+      <div class="panel stats">
+        <div class="row"><div class="small">Skor</div><div class="big" id="score">0</div></div>
+        <div class="row"><div class="small">Highscore</div><div class="big" id="highscore">0</div></div>
+        <div class="row"><div class="small">Level</div><div class="big" id="level">1</div></div>
+        <div class="row"><div class="small">Kristal terkumpul</div><div class="big" id="gems">0</div></div>
+      </div>
+
+      <div class="panel">
+        <h3 style="margin:0 0 8px 0">Power-ups</h3>
+        <div class="note">Kumpulkan kristal biru untuk memperlambat waktu, kristal ungu memberi perisai satu kali.</div>
+      </div>
+
+      <div class="panel">
+        <h3 style="margin:0 0 8px 0">Tips</h3>
+        <ul style="margin:0;padding-left:18px;color:var(--muted)">
+          <li>Gerak cepat saat level naik — jangan panik.</li>
+          <li>Gunakan dinding untuk manuver cepat.</li>
+          <li>Jika kalah, klik <strong>Mulai Ulang</strong>.</li>
+        </ul>
+      </div>
+
+      <div class="panel" style="text-align:center">
+        <button id="shareBtn">Salin skor ke clipboard</button>
+      </div>
+    </aside>
+  </div>
+
+<script>
+// --- Setup canvas ---
+const canvas = document.getElementById('gameArea');
+const ctx = canvas.getContext('2d');
+let DPR = window.devicePixelRatio || 1;
+function resize(){
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.max(300, Math.floor(rect.width * DPR));
+  canvas.height = Math.max(300, Math.floor(rect.height * DPR));
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// --- Game variables ---
+let running = false, paused = false;
+let score = 0, highscore = +localStorage.getItem('astro_high') || 0;
+let level = 1, gems = 0;
+let lastTime = 0, spawnTimer = 0, spawnInterval = 1200; // ms
+let obstacles = [], crystals = [], particles = [];
+let speedMultiplier = 1;
+const state = {player: {x:300,y:420,w:44,h:30,vel:0}, input:{left:false,right:false}, touch:false};
+
+// DOM
+const scoreEl = document.getElementById('score');
+const highEl = document.getElementById('highscore');
+const levelEl = document.getElementById('level');
+const gemsEl = document.getElementById('gems');
+const btnRestart = document.getElementById('btnRestart');
+const btnMute = document.getElementById('btnMute');
+const shareBtn = document.getElementById('shareBtn');
+highEl.textContent = highscore;
+
+// audio (simple)
+let audioCtx, masterGain, muted = false;
+function initAudio(){
+  try{
+    audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+    masterGain = audioCtx.createGain(); masterGain.gain.value = 0.12; masterGain.connect(audioCtx.destination);
+  }catch(e){console.warn('Audio not supported');}
+}
+function beep(freq, dur=0.08){
+  if(muted || !audioCtx) return;
+  const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+  o.type='sine'; o.frequency.value = freq; g.gain.value = 0.0;
+  o.connect(g); g.connect(masterGain);
+  o.start(); g.gain.linearRampToValueAtTime(0.12,audioCtx.currentTime+0.01);
+  g.gain.exponentialRampToValueAtTime(0.001,audioCtx.currentTime+dur);
+  o.stop(audioCtx.currentTime+dur+0.02);
+}
+initAudio();
+
+// --- Helpers ---
+function rand(min,max){return Math.random()*(max-min)+min}
+function rectColl(a,b){return a.x<a.x2 && a.x2> b.x && a.y < b.y2 && a.y2 > b.y}
+
+// --- Entities creation ---
+function spawnObstacle(){
+  const w = rand(30,90); const x = rand(20, (canvas.width/DPR)-20-w);
+  obstacles.push({x:x,y:-60,w:w,h:w*0.6,rot:rand(0,Math.PI*2),rotSpeed:rand(-0.01,0.01),speed:rand(100,200)* (1+level*0.12)*0.6});
+}
+function spawnCrystal(){
+  const x = rand(30,(canvas.width/DPR)-30);
+  const kind = Math.random()<0.25? 'shield' : (Math.random()<0.5? 'slow' : 'gem');
+  crystals.push({x:x,y:-30,r:12,kind:kind,vy:rand(70,120)});
+}
+function emitParticles(x,y,color,n=12){
+  for(let i=0;i<n;i++){particles.push({x:x,y:y,vx:rand(-120,120),vy:rand(-200,-20),life:rand(0.4,1.2),t:0,color:color})}
+}
+
+// --- Game logic ---
+function reset(){
+  score=0; level=1; gems=0; obstacles=[]; crystals=[]; particles=[]; spawnInterval=1200; speedMultiplier=1; state.player.x = (canvas.width/DPR)/2; running = true; paused=false; updateHUD();
+}
+
+function updateHUD(){scoreEl.textContent = Math.floor(score); highEl.textContent = highscore; levelEl.textContent = level; gemsEl.textContent = gems}
+
+function gameOver(){running=false; beep(120,0.2); emitParticles(state.player.x, state.player.y, '#ff6b6b', 30);
+  if(score>highscore){highscore=Math.floor(score); localStorage.setItem('astro_high', highscore);}
+  updateHUD(); setTimeout(()=>{alert('Game Over! Skor kamu: '+Math.floor(score)+'\nHighscore: '+highscore);},80);
+}
+
+// --- Input ---
+window.addEventListener('keydown', e=>{
+  if(e.key==='ArrowLeft') state.input.left=true;
+  if(e.key==='ArrowRight') state.input.right=true;
+  if(e.key==='p' || e.key==='P') {paused = !paused; if(!paused) lastTime = performance.now();}
+});
+window.addEventListener('keyup', e=>{ if(e.key==='ArrowLeft') state.input.left=false; if(e.key==='ArrowRight') state.input.right=false });
+
+// touch controls
+let touchId = null; window.addEventListener('touchstart', e=>{
+  state.touch = true; touchId = e.changedTouches[0].identifier; const x = e.changedTouches[0].clientX - canvas.getBoundingClientRect().left; state.input.left = x < canvas.clientWidth/2; state.input.right = x >= canvas.clientWidth/2; if(!running){reset()} }, {passive:true});
+window.addEventListener('touchmove', e=>{const t = Array.from(e.changedTouches).find(t=>t.identifier===touchId); if(!t) return; const x = t.clientX - canvas.getBoundingClientRect().left; state.input.left = x < canvas.clientWidth/2; state.input.right = x >= canvas.clientWidth/2}, {passive:true});
+window.addEventListener('touchend', e=>{state.input.left=false; state.input.right=false; touchId=null}, {passive:true});
+
+// mouse click to start
+canvas.addEventListener('click', ()=>{ if(!running) reset(); });
+
+// --- Main loop ---
+function update(dt){
+  if(!running || paused) return;
+  // player
+  const pdx = (state.input.right?1:0) - (state.input.left?1:0);
+  const maxSpeed = 420; state.player.vel = pdx * maxSpeed * (1 + level*0.04);
+  state.player.x += state.player.vel * dt;
+  // clamp
+  state.player.x = Math.max(22, Math.min((canvas.width/DPR)-22, state.player.x));
+  state.player.y = (canvas.height/DPR) - 60;
+
+  // spawn logic
+  spawnTimer += dt*1000;
+  if(spawnTimer > spawnInterval){spawnTimer = 0; spawnObstacle(); if(Math.random()<0.6) spawnCrystal(); }
+
+  // update obstacles
+  for(let i=obstacles.length-1;i>=0;i--){
+    const o = obstacles[i]; o.y += o.speed * dt * (0.9 + level*0.06);
+    o.rot += o.rotSpeed;
+    if(o.y > (canvas.height/DPR)+100) obstacles.splice(i,1);
+    // collision with player (AABB approximate)
+    const pbox = {x:state.player.x-18,y:state.player.y-16,x2:state.player.x+18,y2:state.player.y+16};
+    const obox = {x:o.x,y:o.y,x2:o.x+o.w,y2:o.y+o.h};
+    if(!(pbox.x>obox.x2 || pbox.x2<obox.x || pbox.y>obox.y2 || pbox.y2<obox.y)){
+      // hit
+      emitParticles(state.player.x,state.player.y,'#ff6b6b',18);
+      gameOver(); return;
+    }
+  }
+
+  // crystals
+  for(let i=crystals.length-1;i>=0;i--){ const c = crystals[i]; c.y += c.vy*dt; if(c.y > (canvas.height/DPR)+20) crystals.splice(i,1); else{
+      const dx = c.x - state.player.x; const dy = c.y - state.player.y; if(Math.hypot(dx,dy) < 36){
+        // collect
+        crystals.splice(i,1); score += (c.kind==='gem'? 50 : 0); gems += (c.kind==='gem'?1:0);
+        if(c.kind==='slow'){ // slow time briefly
+          speedMultiplier = 0.6; setTimeout(()=>speedMultiplier=1,1500);
+          beep(880,0.08);
+        } else if(c.kind==='shield'){ // grant temporary shield (not implemented heavy)
+          // give small score bonus and invincibility for short time (simple)
+          beep(520,0.09); score += 150; state.invincible = true; setTimeout(()=>state.invincible=false,1200);
+          emitParticles(c.x,c.y,'#b794f4',12);
+        } else { beep(660,0.06); score += 30; emitParticles(c.x,c.y,'#38bdf8',10);} }
+    }
+  }
+
+  // particles
+  for(let i=particles.length-1;i>=0;i--){ const p=particles[i]; p.t += dt; p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 220*dt; if(p.t>p.life) particles.splice(i,1); }
+
+  // scoring & level progression
+  score += 12 * dt * (1 + level*0.18);
+  if(score > level*1200){ level++; spawnInterval = Math.max(380, spawnInterval - 90); }
+  updateHUD();
+}
+
+function draw(){
+  // clear
+  ctx.clearRect(0,0,canvas.width/DPR,canvas.height/DPR);
+  const W = canvas.width/DPR, H = canvas.height/DPR;
+
+  // starfield background
+  const starsCount = 70; ctx.fillStyle='#061125'; ctx.fillRect(0,0,W,H);
+  for(let i=0;i<starsCount;i++){ const x=(i*37)% (W+1); const y=(i*79)% (H+1); ctx.fillStyle='rgba(255,255,255,'+ ((i%7)/18+0.03) +')'; ctx.fillRect((x+ (Date.now()%4000)/40)%W,(y+ (Date.now()%3000)/30)%H,1,1); }
+
+  // obstacles (asteroids)
+  for(const o of obstacles){ ctx.save(); ctx.translate(o.x + o.w/2, o.y + o.h/2); ctx.rotate(o.rot); ctx.fillStyle='#6b7280'; ctx.beginPath(); ctx.ellipse(-o.w/2, -o.h/2, o.w*0.55, o.h*0.55, 0, 0, Math.PI*2); ctx.fill(); ctx.fillStyle='rgba(0,0,0,0.12)'; ctx.fillRect(-o.w*0.25,-o.h*0.25,o.w*0.2,o.h*0.15); ctx.restore(); }
+
+  // crystals
+  for(const c of crystals){ ctx.save(); ctx.translate(c.x,c.y); if(c.kind==='shield'){ drawStar(ctx,0,0,6,10,5); ctx.fillStyle='#b794f4'; ctx.fill(); } else if(c.kind==='slow'){ drawStar(ctx,0,0,6,10,5); ctx.fillStyle='#60a5fa'; ctx.fill(); } else { drawStar(ctx,0,0,6,8,4); ctx.fillStyle='#38bdf8'; ctx.fill(); } ctx.restore(); }
+
+  // player ship
+  ctx.save(); ctx.translate(state.player.x, state.player.y);
+  // ship body
+  ctx.beginPath(); ctx.moveTo(0,-22); ctx.lineTo(18,12); ctx.lineTo(0,6); ctx.lineTo(-18,12); ctx.closePath(); ctx.fillStyle='#a7f3d0'; ctx.fill();
+  // cockpit
+  ctx.beginPath(); ctx.ellipse(0,-6,6,6,0,0,Math.PI*2); ctx.fillStyle='#05223a'; ctx.fill();
+  // thrust if moving
+  if(state.input.left || state.input.right){ ctx.beginPath(); ctx.moveTo(-6,12); ctx.lineTo(0,28); ctx.lineTo(6,12); ctx.closePath(); ctx.fillStyle='rgba(255,182,25,0.9)'; ctx.fill(); }
+  ctx.restore();
+
+  // particles
+  for(const p of particles){ ctx.globalAlpha = Math.max(0,1-(p.t/p.life)); ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x,p.y,3,0,Math.PI*2); ctx.fill(); }
+  ctx.globalAlpha = 1;
+
+  // HUD overlay
+  ctx.fillStyle='rgba(0,0,0,0.15)'; ctx.fillRect(8,8,180,56); ctx.fillStyle='#e6eef8'; ctx.font='12px Inter,Arial'; ctx.fillText('Skor: '+Math.floor(score),16,28); ctx.fillText('Level: '+level,16,46);
+}
+
+function drawStar(ctx,x,y,points,outerR,innerR){ ctx.beginPath(); for(let i=0;i<points;i++){ const a = i*(Math.PI*2)/points - Math.PI/2; ctx.lineTo(x+Math.cos(a)*outerR,y+Math.sin(a)*outerR); const b = a + Math.PI/points; ctx.lineTo(x+Math.cos(b)*innerR,y+Math.sin(b)*innerR); } ctx.closePath(); }
+
+// animation frame
+function loop(t){ const now = t || performance.now(); const dt = Math.min(0.05, (now - lastTime)/1000 || 0); lastTime = now; update(dt * speedMultiplier); draw(); requestAnimationFrame(loop); }
+lastTime = performance.now(); requestAnimationFrame(loop);
+
+// buttons
+btnRestart.addEventListener('click', ()=>{ reset(); beep(800,0.06); });
+btnMute.addEventListener('click', ()=>{ muted = !muted; btnMute.textContent = muted? 'Unmute' : 'Mute'; });
+shareBtn.addEventListener('click', async ()=>{ const txt = `Saya main Astro Dash dan dapat skor ${Math.floor(score)} (HS: ${highscore})!`; try{ await navigator.clipboard.writeText(txt); alert('Skor dicopy ke clipboard!'); }catch(e){ alert(txt); } });
+
+// initialize with a few stars and small spawns
+for(let i=0;i<6;i++){ spawnObstacle(); }
+for(let i=0;i<3;i++){ spawnCrystal(); }
+
+// start paused, click canvas to start
+running=false; paused=false;
+
+// small accessibility: keyboard focus
+canvas.tabIndex = 0;
+
+// end of script
+</script>
+</body>
+</html>
